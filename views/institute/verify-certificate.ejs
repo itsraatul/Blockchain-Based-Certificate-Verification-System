@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/css/verifyCertificate.css" />
+    <title>Verify Certificate</title>
+    <script src="https://unpkg.com/ipfs-http-client/dist/index.min.js"></script>
+    <style nonce="<%= nonce %>">
+      body {
+        font-family: Arial, sans-serif;
+        margin: 20px;
+      }
+      h1 {
+        font-weight: 600;
+        margin-bottom: 20px;
+      }
+      form {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      label {
+        font-weight: 400;
+      }
+      button {
+        font-weight: 600;
+        padding: 10px;
+        cursor: pointer;
+      }
+      #downloadLink {
+        display: none;
+        margin-top: 20px;
+      }
+      #copyButton {
+        display: none;
+        margin-top: 10px;
+      }
+      #uploadTime {
+        margin-top: 10px;
+        font-weight: bold;
+      }
+      #encryptionKey {
+        font-weight: bold;
+        margin-top: 10px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Verify Certificate</h1>
+    <form id="encryptionForm" enctype="multipart/form-data">
+      <label for="username">Username:</label>
+      <input type="text" id="username" name="username" required />
+
+      <label for="fullName">Full Name:</label>
+      <input type="text" id="fullName" name="fullName" required />
+
+      <label for="certificateName">Certificate Name:</label>
+      <input type="text" id="certificateName" name="certificateName" required />
+
+      <label for="institute">Institute:</label>
+      <input type="text" id="institute" name="institute" required />
+
+      <label for="certificateType">Certificate Type:</label>
+      <input type="text" id="certificateType" name="certificateType" required />
+
+      <label for="verifier">Verifier:</label>
+      <input type="text" id="verifier" name="verifier" required />
+
+      <label for="verifierContact">Verifier Contact:</label>
+      <input type="text" id="verifierContact" name="verifierContact" required />
+
+      <label for="timeVerified">Time Verified:</label>
+      <input
+        type="datetime-local"
+        id="timeVerified"
+        name="timeVerified"
+        required
+      />
+
+      <label for="fileInput">Select File:</label>
+      <input type="file" id="fileInput" name="certificate" required />
+
+      <button type="submit">Verify and Upload</button>
+    </form>
+
+    <a id="downloadLink">Download Encrypted File</a>
+    <p id="contentIdentifier"></p>
+    <p id="encryptionKey"></p>
+    <button id="copyButton">Copy IPFS CID</button>
+    <p id="uploadTime"></p>
+
+  <script>
+    document.getElementById("encryptionForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+
+      const file = document.getElementById("fileInput").files[0];
+      const timestamp = Date.now();
+      const key = generateKeyFromTimestamp(timestamp);
+      const certID = generateCertificateID();
+
+      const reader = new FileReader();
+      reader.readAsArrayBuffer(file);
+      reader.onload = async function () {
+        let byteArray = new Uint8Array(reader.result);
+
+        const mixed = mixData(byteArray, key);
+        const tag = generateMAC(mixed, key);
+        const fullData = new Uint8Array([...mixed, ...tag]);
+
+        const encryptedBlob = new Blob([fullData], { type: "application/octet-stream" });
+        const encryptedFile = new File([encryptedBlob], `encrypted_${file.name}`, { type: "application/octet-stream" });
+
+        const ipfs = window.IpfsHttpClient.create({ host: "localhost", port: "5001", protocol: "http" });
+        const start = performance.now();
+        const result = await ipfs.add(encryptedFile);
+        const end = performance.now();
+
+        const ipfsCID = result.cid.toString();
+        const encodedKey = btoa(String.fromCharCode(...key));
+
+        document.getElementById("contentIdentifier").textContent = `IPFS CID: ${ipfsCID}`;
+        document.getElementById("certificateID").textContent = `Certificate ID: ${certID}`;
+        document.getElementById("encryptionKey").textContent = `Encryption Key: ${encodedKey}`;
+        document.getElementById("uploadTime").textContent = `IPFS Upload Time: ${(end - start).toFixed(2)}s`;
+
+        const dl = document.getElementById("downloadLink");
+        dl.href = URL.createObjectURL(encryptedBlob);
+        dl.textContent = "Download Encrypted File";
+        dl.download = `encrypted_${file.name}`;
+        dl.style.display = "inline-block";
+
+        const cb = document.getElementById("copyButton");
+        cb.style.display = "inline-block";
+        cb.onclick = () => navigator.clipboard.writeText(ipfsCID);
+      };
+    });
+
+    function generateKeyFromTimestamp(ts) {
+      const k = new Uint8Array(16);
+      for (let i = 0; i < 16; i++) k[i] = ((ts >> (i * 3)) ^ (ts & 0xff)) & 0xff;
+      return k;
+    }
+
+    function mixData(data, key) {
+      let out = new Uint8Array(data.length);
+      for (let i = 0; i < data.length; i++) {
+        const rotated = ((data[i] << 3) | (data[i] >> 5)) & 0xff;
+        out[i] = rotated ^ key[i % key.length] ^ (i * 31 % 251);
+      }
+      return out;
+    }
+
+    function generateMAC(data, key) {
+      let mac = 0;
+      for (let i = 0; i < data.length; i++) mac = (mac + (data[i] ^ key[i % key.length])) % 65536;
+      return new Uint8Array([mac >> 8, mac & 0xff]);
+    }
+
+    function generateCertificateID() {
+      return "CERT-" + Math.random().toString(36).substr(2, 9).toUpperCase();
+    }
+  </script>
+  </body>
+</html>
